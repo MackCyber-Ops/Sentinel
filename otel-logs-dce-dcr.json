@@ -1,0 +1,152 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.1.0.0",
+  "metadata": {
+    "description": "Logs-only OTLP ingestion for an on-prem OpenTelemetry Collector. Creates a Data Collection Rule that routes OTLP logs (Microsoft-OTel-Logs) to the OTelLogs table in an existing Log Analytics (Sentinel) workspace. Uses an existing Data Collection Endpoint (e.g. the Arc/AMA DCE in the AMPLS) if supplied, otherwise creates a new one. No Application Insights, Azure Monitor workspace, metrics, traces or role assignments. Monitoring Metrics Publisher on the DCR must be assigned separately."
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Region for the DCR (and new DCE, if created). Must match the region of the Log Analytics workspace and of any existing DCE used."
+      }
+    },
+    "logAnalyticsWorkspaceResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Full resource ID of the Sentinel Log Analytics workspace."
+      }
+    },
+    "existingDataCollectionEndpointResourceId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional. Full resource ID of an existing DCE to use (e.g. the Arc/AMA DCE in the Azure Monitor Private Link Scope). Leave empty to create a new DCE."
+      }
+    },
+    "dataCollectionEndpointName": {
+      "type": "string",
+      "defaultValue": "dce-otel-tradingit",
+      "metadata": {
+        "description": "Name of the new DCE. Ignored if existingDataCollectionEndpointResourceId is supplied."
+      }
+    },
+    "dcePublicNetworkAccess": {
+      "type": "string",
+      "defaultValue": "Enabled",
+      "allowedValues": [
+        "Enabled",
+        "Disabled",
+        "SecuredByPerimeter"
+      ],
+      "metadata": {
+        "description": "Public network access on the new DCE. Ignored if existingDataCollectionEndpointResourceId is supplied."
+      }
+    },
+    "dataCollectionRuleName": {
+      "type": "string",
+      "defaultValue": "dcr-otel-tradingit",
+      "metadata": {
+        "description": "Name of the Data Collection Rule."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Optional tags applied to the DCR (and new DCE, if created)."
+      }
+    }
+  },
+  "variables": {
+    "destinationName": "sentinelWorkspace",
+    "createDce": "[empty(parameters('existingDataCollectionEndpointResourceId'))]",
+    "newDceResourceId": "[resourceId('Microsoft.Insights/dataCollectionEndpoints', parameters('dataCollectionEndpointName'))]",
+    "dceResourceId": "[if(variables('createDce'), variables('newDceResourceId'), parameters('existingDataCollectionEndpointResourceId'))]",
+    "dcrResourceId": "[resourceId('Microsoft.Insights/dataCollectionRules', parameters('dataCollectionRuleName'))]"
+  },
+  "resources": [
+    {
+      "condition": "[variables('createDce')]",
+      "type": "Microsoft.Insights/dataCollectionEndpoints",
+      "apiVersion": "2024-03-11",
+      "name": "[parameters('dataCollectionEndpointName')]",
+      "location": "[parameters('location')]",
+      "tags": "[parameters('tags')]",
+      "properties": {
+        "description": "Ingestion endpoint for OTLP logs from the on-prem OpenTelemetry Collector.",
+        "networkAcls": {
+          "publicNetworkAccess": "[parameters('dcePublicNetworkAccess')]"
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Insights/dataCollectionRules",
+      "apiVersion": "2024-03-11",
+      "name": "[parameters('dataCollectionRuleName')]",
+      "location": "[parameters('location')]",
+      "tags": "[parameters('tags')]",
+      "dependsOn": [
+        "[variables('newDceResourceId')]"
+      ],
+      "properties": {
+        "description": "Routes OTLP logs (Microsoft-OTel-Logs) from the OpenTelemetry Collector to OTelLogs in the Sentinel workspace.",
+        "dataCollectionEndpointId": "[variables('dceResourceId')]",
+        "directDataSources": {
+          "otelLogs": [
+            {
+              "name": "otelLogsDirect",
+              "streams": [
+                "Microsoft-OTel-Logs"
+              ],
+              "enrichWithResourceAttributes": [
+                "*"
+              ]
+            }
+          ]
+        },
+        "destinations": {
+          "logAnalytics": [
+            {
+              "name": "[variables('destinationName')]",
+              "workspaceResourceId": "[parameters('logAnalyticsWorkspaceResourceId')]"
+            }
+          ]
+        },
+        "dataFlows": [
+          {
+            "streams": [
+              "Microsoft-OTel-Logs"
+            ],
+            "destinations": [
+              "[variables('destinationName')]"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "outputs": {
+    "dataCollectionEndpointId": {
+      "type": "string",
+      "value": "[variables('dceResourceId')]"
+    },
+    "dataCollectionRuleId": {
+      "type": "string",
+      "value": "[variables('dcrResourceId')]"
+    },
+    "dataCollectionRuleImmutableId": {
+      "type": "string",
+      "value": "[reference(variables('dcrResourceId'), '2024-03-11').immutableId]"
+    },
+    "dataCollectionEndpointLogsIngestion": {
+      "type": "string",
+      "value": "[reference(variables('dceResourceId'), '2024-03-11').logsIngestion.endpoint]"
+    },
+    "otlpLogsEndpointUrl": {
+      "type": "string",
+      "value": "[format('{0}/datacollectionRules/{1}/streams/Microsoft-OTLP-Logs/otlp/v1/logs', reference(variables('dceResourceId'), '2024-03-11').logsIngestion.endpoint, reference(variables('dcrResourceId'), '2024-03-11').immutableId)]"
+    }
+  }
+}
