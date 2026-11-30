@@ -1,0 +1,21 @@
+1. Find where (or whether) imtcp is loaded:
+
+grep -n -E 'imtcp|imudp|include|IncludeConfig' /etc/rsyslog.conf
+ss -lntup | grep 514
+
+2. Fix it based on the result:
+
+There's an imtcp module line, but it's below the include line for /etc/rsyslog.d/: move the module(load="imtcp") line (and the imudp one) above the include line.
+There's no imtcp line at all: add module(load="imtcp") above the include line. This also means the forwarders aren't currently listening on TCP 514, only UDP. That affects any source sending over TCP, so worth knowing.
+
+Don't add the module line to 05-zpa.conf itself. If it's also loaded in rsyslog.conf, you get a duplicate-load error instead.
+
+3. Validate, then restart:
+
+rsyslogd -N1
+systemctl restart rsyslog
+ss -lntup | grep -E '514|1514'
+
+1. sudo tcpdump -i any host <device IP> and port 514 -nn -vv
+
+2. sudo ss -lnp | grep -E "514|28330" should show rsyslog listening on 514 and AMA on 28330.
