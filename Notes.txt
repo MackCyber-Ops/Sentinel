@@ -1,22 +1,66 @@
-1. Find where (or whether) imtcp is loaded:
+On each forwarder
 
-grep -n -E 'imtcp|imudp|include|IncludeConfig' /etc/rsyslog.conf
-ss -lntup | grep 514
+1. Back up the rsyslog config
 
-grep -n -E 'imtcp|imudp|include|IncludeConfig' /etc/rsyslog.conf
+cp /etc/rsyslog.conf /etc/rsyslog.conf.bak
 
-2. Fix it based on the result:
+2. Load the modules before the include
 
-There's an imtcp module line, but it's below the include line for /etc/rsyslog.d/: move the module(load="imtcp") line (and the imudp one) above the include line.
-There's no imtcp line at all: add module(load="imtcp") above the include line. This also means the forwarders aren't currently listening on TCP 514, only UDP. That affects any source sending over TCP, so worth knowing.
+In /etc/rsyslog.conf, move these two lines from below the include line to just above it:
 
-Don't add the module line to 05-zpa.conf itself. If it's also loaded in rsyslog.conf, you get a duplicate-load error instead.
+module(load="imudp") # needs to be done just once
+module(load="imtcp") # needs to be done just once
 
-3. Validate, then restart:
+The include line is include(file="/etc/rsyslog.d/*.conf" mode="optional"). Leave the two input(...) lines for port 514 where they are.
+
+3. Create /etc/rsyslog.d/05-zpa.conf
+
+# Zscaler Private Access for Microsoft Sentinel (Custom Logs via AMA, ZPA_CL)
+ruleset(name="zpa") {
+    action(type="omfile" file="/var/log/zpa/zpa.log")
+}
+input(type="imtcp" port="1514" ruleset="zpa")
+
+4. Allow port 1514 in SELinux
+
+semanage port -l | grep syslogd_port_t
+semanage port -a -t syslogd_port_t -p tcp 1514
+
+The first command shows whether 1514 is already allowed. Only run the second if it isn't. If semanage isn't installed, it comes in the policycoreutils-python-utils package.
+
+5. Open port 1514 in the host firewall
+
+firewall-cmd --permanent --add-port=1514/tcp
+firewall-cmd --reload
+
+6. Add log rotation
+
+Add rotation for /var/log/zpa/zpa.log. If you already created a logrotate file for vCenter, add this path to it. Otherwise create /etc/logrotate.d/sentinel-custom-logs:
+
+/var/log/vcenter/vcenter.log /var/log/zpa/zpa.log {
+    daily
+    rotate 3
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}
+
+7. Validate and restart
 
 rsyslogd -N1
 systemctl restart rsyslog
 ss -lntup | grep -E '514|1514'
+
+-N1 should report no errors. ss should show rsyslog listening on UDP 514, TCP 514 and TCP 1514.
+
+8. Test locally
+
+logger -T -n 127.0.0.1 -P 1514 "ZPA test message"
+cat /var/log/zpa/zpa.log
 
 1. sudo tcpdump -i any host <device IP> and port 514 -nn -vv
 
