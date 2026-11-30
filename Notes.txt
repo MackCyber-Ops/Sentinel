@@ -3,6 +3,8 @@
 grep -n -E 'imtcp|imudp|include|IncludeConfig' /etc/rsyslog.conf
 ss -lntup | grep 514
 
+grep -n -E 'imtcp|imudp|include|IncludeConfig' /etc/rsyslog.conf
+
 2. Fix it based on the result:
 
 There's an imtcp module line, but it's below the include line for /etc/rsyslog.d/: move the module(load="imtcp") line (and the imudp one) above the include line.
