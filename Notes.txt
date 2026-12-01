@@ -78,3 +78,6 @@ IOS devices often aren't very chatty. If you're impatient, ask the network team 
 
 2. Is AMA accepting it?
 grep -i -E 'local[0-7]' /var/opt/microsoft/azuremonitoragent/log/mdsd.qos | tail -20
+
+grep -c "<DEVICE_HOSTNAME>" /var/log/messages
+grep "<DEVICE_HOSTNAME>" /var/log/messages | tail -5
