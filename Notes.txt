@@ -65,3 +65,16 @@ cat /var/log/zpa/zpa.log
 1. sudo tcpdump -i any host <device IP> and port 514 -nn -vv
 
 2. sudo ss -lnp | grep -E "514|28330" should show rsyslog listening on 514 and AMA on 28330.
+
+1. On the forwarder: is traffic arriving?
+tcpdump -i any -nn port 514 and \( host <IOS_IP> or host <WLC_IP> \)
+
+Add more or host <IP> entries as needed. Press Ctrl+C to stop.
+
+Lines appear: the device is sending to this forwarder. Go to step 2.
+Nothing appears: check the other forwarder too, since GSLB decides which one gets the traffic. If neither shows anything, it's on the device or network side: the logging host and port on the device, the firewall rules, or DNS resolution of the forwarder name.
+
+IOS devices often aren't very chatty. If you're impatient, ask the network team to generate an event, for example entering and exiting config mode on a switch.
+
+2. Is AMA accepting it?
+grep -i -E 'local[0-7]' /var/opt/microsoft/azuremonitoragent/log/mdsd.qos | tail -20
