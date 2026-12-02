@@ -1,83 +1,13 @@
-On each forwarder
-
-1. Back up the rsyslog config
-
-cp /etc/rsyslog.conf /etc/rsyslog.conf.bak
-
-2. Load the modules before the include
-
-In /etc/rsyslog.conf, move these two lines from below the include line to just above it:
-
-module(load="imudp") # needs to be done just once
-module(load="imtcp") # needs to be done just once
-
-The include line is include(file="/etc/rsyslog.d/*.conf" mode="optional"). Leave the two input(...) lines for port 514 where they are.
-
-3. Create /etc/rsyslog.d/05-zpa.conf
-
-# Zscaler Private Access for Microsoft Sentinel (Custom Logs via AMA, ZPA_CL)
-ruleset(name="zpa") {
-    action(type="omfile" file="/var/log/zpa/zpa.log")
-}
-input(type="imtcp" port="1514" ruleset="zpa")
-
-4. Allow port 1514 in SELinux
-
-semanage port -l | grep syslogd_port_t
-semanage port -a -t syslogd_port_t -p tcp 1514
-
-The first command shows whether 1514 is already allowed. Only run the second if it isn't. If semanage isn't installed, it comes in the policycoreutils-python-utils package.
-
-5. Open port 1514 in the host firewall
-
-firewall-cmd --permanent --add-port=1514/tcp
-firewall-cmd --reload
-
-6. Add log rotation
-
-Add rotation for /var/log/zpa/zpa.log. If you already created a logrotate file for vCenter, add this path to it. Otherwise create /etc/logrotate.d/sentinel-custom-logs:
-
-/var/log/vcenter/vcenter.log /var/log/zpa/zpa.log {
-    daily
-    rotate 3
-    compress
-    delaycompress
-    missingok
-    notifempty
-    postrotate
-        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
-    endscript
-}
-
-7. Validate and restart
-
-rsyslogd -N1
-systemctl restart rsyslog
-ss -lntup | grep -E '514|1514'
-
--N1 should report no errors. ss should show rsyslog listening on UDP 514, TCP 514 and TCP 1514.
-
-8. Test locally
-
-logger -T -n 127.0.0.1 -P 1514 "ZPA test message"
-cat /var/log/zpa/zpa.log
-
-1. sudo tcpdump -i any host <device IP> and port 514 -nn -vv
-
-2. sudo ss -lnp | grep -E "514|28330" should show rsyslog listening on 514 and AMA on 28330.
-
-1. On the forwarder: is traffic arriving?
-tcpdump -i any -nn port 514 and \( host <IOS_IP> or host <WLC_IP> \)
-
-Add more or host <IP> entries as needed. Press Ctrl+C to stop.
-
-Lines appear: the device is sending to this forwarder. Go to step 2.
-Nothing appears: check the other forwarder too, since GSLB decides which one gets the traffic. If neither shows anything, it's on the device or network side: the logging host and port on the device, the firewall rules, or DNS resolution of the forwarder name.
-
-IOS devices often aren't very chatty. If you're impatient, ask the network team to generate an event, for example entering and exiting config mode on a switch.
-
-2. Is AMA accepting it?
-grep -i -E 'local[0-7]' /var/opt/microsoft/azuremonitoragent/log/mdsd.qos | tail -20
-
-grep -c -E "<DEVICE_IP>|<DEVICE_HOSTNAME>" /var/log/messages
-grep -E "<DEVICE_IP>|<DEVICE_HOSTNAME>" /var/log/messages | tail -5
+not(
+    // FTD connection events (built/teardown, connection start/end)
+    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
+    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
+    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
+    or
+    // IOS/WLC: everything except security events
+    (Facility == "local7"   // [TBC] network device facility
+     and not(SyslogMessage has "%SYS-5-CONFIG_I"
+          or SyslogMessage has "%PARSER-5-CFGLOG_LOGGEDCMD"
+          or SyslogMessage has "%SEC_LOGIN-"
+          or SyslogMessage has "%AAA-"))
+)
