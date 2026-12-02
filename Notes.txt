@@ -39,3 +39,11 @@ Syslog
 | where TimeGenerated > ago(7d)
 | extend ToAnalytics = <paste expression here>
 | summarize GB = round(sum(_BilledSize)/1e9, 2) by ToAnalytics, Facility
+
+
+Syslog
+| where TimeGenerated > ago(7d)
+| extend ToAnalytics = <expression>
+| extend MsgId = extract(@"%FTD-\d-(\d+):", 1, SyslogMessage)
+| summarize GB = round(sum(_BilledSize)/1e9, 2) by ToAnalytics, MsgId
+| sort by GB desc
