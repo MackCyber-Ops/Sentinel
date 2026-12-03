@@ -33,3 +33,10 @@ Add these after where Source == "..." (bring the extend Source = case(...) line 
 
 Preferred: get the network team to set each source to its agreed facility (IOS local7, WLC local6, NetScaler local5 [TBC]). The split blocks then stay simple.
 If that's not possible: key each block on the message format or the device names instead. That works, but it's harder to maintain.
+
+Syslog
+| where TimeGenerated > ago(24h)
+| where Facility == "local0" and SyslogMessage contains "PPE-"
+| extend EventType = extract(@"default\s+(\w+\s+\w+)", 1, SyslogMessage)
+| summarize GB = round(sum(_BilledSize)/1e9, 3), Events = count() by EventType
+| sort by GB desc
