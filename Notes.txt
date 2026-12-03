@@ -1,42 +1,31 @@
-1. Identify each source by its message format
-
 kql
 Syslog
 | where TimeGenerated > ago(24h)
-| extend Source = case(
-    SyslogMessage matches regex @"%(FTD|ASA)-\d-\d+:", "FTD",
-    SyslogMessage contains 'action:"', "CheckPoint",
-    SyslogMessage contains "PPE-", "NetScaler",        // [TBC]
-    SyslogMessage matches regex @"%[A-Z0-9_]+-\d-[A-Z0-9_]+", "IOS/WLC",
-    "Other")
-| summarize GB = round(sum(_BilledSize)/1e9, 2), Events = count(),
-            Devices = dcount(Computer) by Source, Facility
-| sort by GB desc
-The order matters: FTD comes before IOS because FTD messages also match the IOS pattern.
-The NetScaler pattern is a guess based on its usual 0-PPE-0 : default header. If it doesn't pick anything up, look at a few raw messages from a NetScaler host and tell me what you see.
-AireOS WLCs also use %APF-6-... style messages, so they'll be grouped with IOS for now. To split them, add Computer to the by clause.
+| where SyslogMessage contains "SSL_HANDSHAKE_FAILURE"
+| extend ClientIP = extract(@"ClientIP (\S+)", 1, SyslogMessage),
+         VServer  = extract(@"VserverServiceIP (\S+)", 1, SyslogMessage)
+| summarize Events = count() by ClientIP, VServer
+| top 20 by Events
 
-2. Break each source down by message type
+The field names are based on NetScaler's usual SSLLOG format [TBC]. If they come back blank, check them against a raw message.
+
+Updated expression (NetScaler added, local7 block removed)
 
 kql
-// IOS/WLC
-| extend Mnemonic = extract(@"%([A-Z0-9_]+-\d-[A-Z0-9_]+)", 1, SyslogMessage)
-| summarize Events = count() by Mnemonic | sort by Events desc
+not(
+    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
+    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
+    or SyslogMessage contains "-302020:" or SyslogMessage contains "-302021:"
+    or SyslogMessage contains "-305011:"
+    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
+    or SyslogMessage contains "-805001:" or SyslogMessage contains "-805002:"
+    or (Facility == "local0"
+        and (SyslogMessage contains 'action:"Accept"'
+             or SyslogMessage contains 'action:"HTTPS Inspect"'
+             or SyslogMessage contains 'action:"HTTPS Bypass"'))
+    or SyslogMessage contains "SSLLOG SSL_HANDSHAKE_"
+)
+The NetScaler line isn't tied to a facility. SSLLOG SSL_HANDSHAKE_ only appears in NetScaler messages, so it keeps working if NetScaler moves to its own facility later.
+IOS/WLC now stays entirely in Analytics. With no catch-all block left, everything outside these patterns goes to Analytics by default.
 
-// NetScaler
-| extend EventType = extract(@"default\s+(\w+\s+\w+)", 1, SyslogMessage)   // e.g. "TCP CONN_TERMINATE" [TBC]
-| summarize Events = count() by EventType | sort by Events desc
-
-Add these after where Source == "..." (bring the extend Source = case(...) line from step 1 into each one).
-
-3. Then decide how to identify them in the split
-
-Preferred: get the network team to set each source to its agreed facility (IOS local7, WLC local6, NetScaler local5 [TBC]). The split blocks then stay simple.
-If that's not possible: key each block on the message format or the device names instead. That works, but it's harder to maintain.
-
-Syslog
-| where TimeGenerated > ago(24h)
-| where Facility == "local0" and SyslogMessage contains "PPE-"
-| extend EventType = extract(@"default\s+(\w+\s+\w+)", 1, SyslogMessage)
-| summarize GB = round(sum(_BilledSize)/1e9, 3), Events = count() by EventType
-| sort by GB desc
+As before, test it with extend ToAnalytics = <expression>, save it from Tables > Syslog > Split rule, and check the DCR JSON markers afterwards.
