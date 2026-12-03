@@ -11,21 +11,9 @@ The field names are based on NetScaler's usual SSLLOG format [TBC]. If they come
 
 Updated expression (NetScaler added, local7 block removed)
 
-kql
-not(
-    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
-    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
-    or SyslogMessage contains "-302020:" or SyslogMessage contains "-302021:"
-    or SyslogMessage contains "-305011:"
-    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
-    or SyslogMessage contains "-805001:" or SyslogMessage contains "-805002:"
-    or (Facility == "local0"
-        and (SyslogMessage contains 'action:"Accept"'
-             or SyslogMessage contains 'action:"HTTPS Inspect"'
-             or SyslogMessage contains 'action:"HTTPS Bypass"'))
-    or SyslogMessage contains "SSLLOG SSL_HANDSHAKE_"
-)
-The NetScaler line isn't tied to a facility. SSLLOG SSL_HANDSHAKE_ only appears in NetScaler messages, so it keeps working if NetScaler moves to its own facility later.
-IOS/WLC now stays entirely in Analytics. With no catch-all block left, everything outside these patterns goes to Analytics by default.
-
-As before, test it with extend ToAnalytics = <expression>, save it from Tables > Syslog > Split rule, and check the DCR JSON markers afterwards.
+Syslog
+| where TimeGenerated > ago(1h)
+| where SyslogMessage contains "SSL_HANDSHAKE_FAILURE"
+| where isempty(extract(@"ClientIP (\S+)", 1, SyslogMessage))
+| take 5
+| project SyslogMessage
