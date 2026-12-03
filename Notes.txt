@@ -77,15 +77,16 @@ not(
     or SyslogMessage contains "-305011:"
     or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
     or SyslogMessage contains "-805001:" or SyslogMessage contains "-805002:"
-    or (ProcessName =~ "CheckPoint"
-        and SyslogMessage contains 'action:"Accept"')
+    or (Facility == "local0"
+        and (SyslogMessage contains 'action:"Accept"'
+             or SyslogMessage contains 'action:"HTTPS Inspect"'
+             or SyslogMessage contains 'action:"HTTPS Bypass"'))
     or (Facility == "local7"
         and not(SyslogMessage has "%SYS-5-CONFIG_I"
              or SyslogMessage has "%PARSER-5-CFGLOG_LOGGEDCMD"
              or SyslogMessage has "%SEC_LOGIN-"
              or SyslogMessage has "%AAA-"))
 )
-
 Use whatever ProcessName value step 1 shows. The single quotes around 'action:"Accept"' are deliberate, so KQL doesn't need escaped quotes.
 
 To send all Check Point to the lake instead, replace the Check Point block with:
