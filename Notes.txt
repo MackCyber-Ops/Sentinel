@@ -1,27 +1,28 @@
-Update the CommonSecurityLog split so FTD connection events go to the lake:
+1. Are the Check Point messages CEF, plain syslog, or a mix?
+
 kql
-not(
-    (DeviceVendor =~ "Cisco" and DeviceProduct has "Firepower")
-    or DeviceVendor =~ "Zscaler"
-    or (DeviceVendor =~ "Cisco"
-        and DeviceEventClassID in ("302013","302014","302015","302016","302020","302021",
-                                   "305011","430002","430003","805001","805002"))
-)
+Syslog
+| where TimeGenerated > ago(1h)
+| where Facility == "local0"
+| extend Format = case(SyslogMessage contains "CEF:0", "CEF",
+                       SyslogMessage contains 'action:"', "Check Point syslog",
+                       "Other")
+| summarize Events = count(), Devices = dcount(Computer) by Format, ProcessName
 
-This keys on vendor and message ID, so it works whether the connector reports FTD as ASA or FTD in DeviceProduct [TBC].
+2. If they are CEF, check which facilities the CEF DCR collects
+Look at the facilityNames for the CEF stream in the dcr-logfwd-cef JSON. My guess is it collects local4 or user, where eNcore sent its CEF, and not local0. That would explain both things:
 
-Set up the connector. Its DCR should collect only FTD's facility; standardise on local4 first if you can. Associate the DCR with both forwarders.
-Re-save the CommonSecurityLog split rule, then check that the new DCR's JSON contains the [START: SplitLogic] markers. The split may only have been added to DCRs that existed when you last saved it [TBC].
-Remove FTD's facility from the Syslog DCR, editing the JSON directly and then checking the split markers. If you skip this step, FTD lands in both tables.
-Verify:
-On the forwarder, run sudo grep -ri "SECURITY_CISCO_ASA_BLOB" /etc/opt/microsoft/azuremonitoragent/config-cache/configchunks, which is Microsoft's check that the DCR has reached the agent.
-FTD appears in CommonSecurityLog with message IDs filled in.
-Connection events land in CommonSecurityLog_SPLT_CL.
-%FTD- messages stop arriving in Syslog.
-Retire eNcore once FTD's intrusion and file/malware events (430001, 430005) are arriving through syslog. The FMC has to be configured to send them [TBC].
+the 38 million dropped rows were FTD messages that aren't CEF, arriving on the facility the CEF DCR collects;
+Check Point's CEF on local0 never reaches CommonSecurityLog.
 
-Things to check afterwards
+3. If Check Point is CEF, move it to CommonSecurityLog
+Microsoft's Check Point content is built for CommonSecurityLog, which also settles action A7.
 
-The FTD block in the Syslog split no longer matches anything. Remove it later to keep the expression tidy.
-Parsed rows may be larger than raw syslog, so measure the volume again after 24 hours.
-Zscaler is a separate issue. Check the NSS feed status.
+Best option: give Check Point its own facility (an unused one, such as local1 [TBC]) and collect it only in the CEF DCR.
+Interim, if it has to stay on local0: add local0 to the CEF DCR. NetScaler isn't CEF, so it should be dropped from that stream. Check Point would then land in both tables, so drop the Syslog copy. This is Microsoft's documented fix for CEF/Syslog duplication, added as a condition on your Syslog filter:
+kql
+ProcessName contains "CEF" or SyslogMessage contains "CEF:0"
+
+Microsoft checks both fields because ProcessName doesn't always contain "CEF" from AMA 1.41 onwards.
+
+Split rules: move the Check Point traffic block from the Syslog split to the CommonSecurityLog split. In CEF, the action field becomes DeviceAction, so the condition would be something like DeviceVendor =~ "Check Point" and DeviceAction in~ ("Accept","HTTPS Inspect","HTTPS Bypass") [TBC: check the values in real rows]. Update the CommonSecurityLog split before Check Point data starts arriving there.
