@@ -1,103 +1,35 @@
-Here's the Syslog split, ready to paste once you've confirmed two values.
-
-1. Run these checks first
+1. Identify each source by its message format
 
 kql
-// Which facility do the IOS/WLC devices log to?
 Syslog
-| where TimeGenerated > ago(1d)
-| summarize GB = round(sum(_BilledSize)/1e9, 2) by Facility, Computer
+| where TimeGenerated > ago(24h)
+| extend Source = case(
+    SyslogMessage matches regex @"%(FTD|ASA)-\d-\d+:", "FTD",
+    SyslogMessage contains 'action:"', "CheckPoint",
+    SyslogMessage contains "PPE-", "NetScaler",        // [TBC]
+    SyslogMessage matches regex @"%[A-Z0-9_]+-\d-[A-Z0-9_]+", "IOS/WLC",
+    "Other")
+| summarize GB = round(sum(_BilledSize)/1e9, 2), Events = count(),
+            Devices = dcount(Computer) by Source, Facility
 | sort by GB desc
-kql
-// Is the FTD message ID in SyslogMessage or in ProcessName?
-Syslog
-| where TimeGenerated > ago(1d)
-| where SyslogMessage contains "FTD-" or ProcessName contains "FTD-"
-| take 5
+The order matters: FTD comes before IOS because FTD messages also match the IOS pattern.
+The NetScaler pattern is a guess based on its usual 0-PPE-0 : default header. If it doesn't pick anything up, look at a few raw messages from a NetScaler host and tell me what you see.
+AireOS WLCs also use %APF-6-... style messages, so they'll be grouped with IOS for now. To split them, add Computer to the by clause.
 
-2. The split expression
-As before, the expression defines what stays in Analytics:
+2. Break each source down by message type
 
 kql
-not(
-    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
-    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
-    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
-    or (Facility == "local7"
-        and not(SyslogMessage has "%SYS-5-CONFIG_I"
-             or SyslogMessage has "%PARSER-5-CFGLOG_LOGGEDCMD"
-             or SyslogMessage has "%SEC_LOGIN-"
-             or SyslogMessage has "%AAA-"))
-)
-If check 2 shows the message ID in ProcessName, change those six lines to use ProcessName contains "302013" and so on.
-Swap local7 for the facility you found in check 1. If FTD shares that facility, it doesn't matter, because FTD's security events don't match any of the IOS terms.
+// IOS/WLC
+| extend Mnemonic = extract(@"%([A-Z0-9_]+-\d-[A-Z0-9_]+)", 1, SyslogMessage)
+| summarize Events = count() by Mnemonic | sort by Events desc
 
-3. Test before you save
+// NetScaler
+| extend EventType = extract(@"default\s+(\w+\s+\w+)", 1, SyslogMessage)   // e.g. "TCP CONN_TERMINATE" [TBC]
+| summarize Events = count() by EventType | sort by Events desc
 
-kql
-Syslog
-| where TimeGenerated > ago(7d)
-| extend ToAnalytics = <paste expression here>
-| summarize GB = round(sum(_BilledSize)/1e9, 2) by ToAnalytics, Facility
+Add these after where Source == "..." (bring the extend Source = case(...) line from step 1 into each one).
 
+3. Then decide how to identify them in the split
 
-not(
-    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
-    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
-    or SyslogMessage contains "-302020:" or SyslogMessage contains "-302021:"
-    or SyslogMessage contains "-305011:"
-    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
-    or SyslogMessage contains "-805001:" or SyslogMessage contains "-805002:"
-    or (Facility == "local7"
-        and not(SyslogMessage has "%SYS-5-CONFIG_I"
-             or SyslogMessage has "%PARSER-5-CFGLOG_LOGGEDCMD"
-             or SyslogMessage has "%SEC_LOGIN-"
-             or SyslogMessage has "%AAA-"))
-)
-
-1. Find out how Check Point appears in Syslog
-
-kql
-Syslog
-| where TimeGenerated > ago(1h)
-| where ProcessName has "CheckPoint" or SyslogMessage has "checkpoint"
-| extend Action = extract(@'action:"([^"]+)"', 1, SyslogMessage)
-| summarize Events = count() by ProcessName, Facility, Action
-
-Make sure Check Point isn't logging to local7. If it is, the IOS part of the expression would send its drops and threat events to the lake.
-
-2. Updated expression
-I'd send only accepted traffic to the lake, which matches what you did for FTD. Microsoft lists firewall traffic logs as suitable for the lake, but rates threat and IPS logs a poor fit for it. With this version, drops, IPS, Anti-Bot, Threat Emulation and audit events stay in Analytics.
-
-kql
-not(
-    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
-    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
-    or SyslogMessage contains "-302020:" or SyslogMessage contains "-302021:"
-    or SyslogMessage contains "-305011:"
-    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
-    or SyslogMessage contains "-805001:" or SyslogMessage contains "-805002:"
-    or (Facility == "local0"
-        and (SyslogMessage contains 'action:"Accept"'
-             or SyslogMessage contains 'action:"HTTPS Inspect"'
-             or SyslogMessage contains 'action:"HTTPS Bypass"'))
-    or (Facility == "local7"
-        and not(SyslogMessage has "%SYS-5-CONFIG_I"
-             or SyslogMessage has "%PARSER-5-CFGLOG_LOGGEDCMD"
-             or SyslogMessage has "%SEC_LOGIN-"
-             or SyslogMessage has "%AAA-"))
-)
-Use whatever ProcessName value step 1 shows. The single quotes around 'action:"Accept"' are deliberate, so KQL doesn't need escaped quotes.
-
-To send all Check Point to the lake instead, replace the Check Point block with:
-
-kql
-or ProcessName =~ "CheckPoint"
-
-Only do that if no detections depend on the threat-prevention blades.
-
-3. Apply it
-
-Edit the expression in Tables > Syslog > Split rule, not on the connector page.
-Check the DCR JSON afterwards for the updated [START: SplitLogic] blocks.
-Test it first as extend ToAnalytics = <expression> over the last 24 hours, the same as befo
+Preferred: get the network team to set each source to its agreed facility (IOS local7, WLC local6, NetScaler local5 [TBC]). The split blocks then stay simple.
+If that's not possible: key each block on the message format or the device names instead. That works, but it's harder to maintain.
