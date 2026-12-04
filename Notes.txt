@@ -1,21 +1,13 @@
-CommonSecurityLog
+CommonSecurityLog_SPLT_CL
 | where TimeGenerated > ago(1h)
-| where DeviceVendor =~ "Cisco"
-| summarize Events = count() by DeviceProduct, DeviceEventClassID
-| top 20 by Events
+| summarize Events = count() by DeviceEventClassID
+| top 10 by Events
 
 not(
-    SyslogMessage contains "-302013:" or SyslogMessage contains "-302014:"
-    or SyslogMessage contains "-302015:" or SyslogMessage contains "-302016:"
-    or SyslogMessage contains "-302020:" or SyslogMessage contains "-302021:"
-    or SyslogMessage contains "-305011:"
-    or SyslogMessage contains "-430002:" or SyslogMessage contains "-430003:"
-    or SyslogMessage contains "-805001:" or SyslogMessage contains "-805002:"
-    or (Facility == "local0"
-        and (SyslogMessage contains 'action:"Accept"'
-             or SyslogMessage contains 'action:"HTTPS Inspect"'
-             or SyslogMessage contains 'action:"HTTPS Bypass"'))
-    or SyslogMessage contains "SSLLOG SSL_HANDSHAKE_"
+    (DeviceVendor =~ "Cisco" and DeviceProduct has "Firepower")
+    or DeviceVendor =~ "Zscaler"
+    or (DeviceVendor =~ "Cisco"
+        and DeviceEventClassID in ("302013","302014","302015","302016","302020","302021",
+                                   "305011","430002","430003","805001","805002",
+                                   "746014","746015","746016"))
 )
-Syslog filter rule (Syslog-Filter-NetScalerBackendSSLFail)
-SyslogMessage contains "SSL_HANDSHAKE_FAILURE" and SyslogMessage contains " Backend "
