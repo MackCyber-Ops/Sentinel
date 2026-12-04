@@ -1,36 +1,23 @@
-These are the Step 2 commands from the runbook. Run them on the DC1 forwarder first.
+2. Apply the middle-ground change.
 
 bash
-sudo cp -p /etc/rsyslog.conf /etc/rsyslog.conf.bak.$(date +%F)
+sudo cp -p /etc/rsyslog.conf /etc/rsyslog.conf.bak.$(date +%F-%H%M)
 
-EXCL='local0.none;local4.none;local5.none;local6.none;local7.none;user.none'
-grep -q 'local4.none' /etc/rsyslog.conf || \
-  sudo sed -i "s|^\*\.info;mail\.none;authpriv\.none;cron\.none|&;${EXCL}|" /etc/rsyslog.conf
+sudo sed -i 's|^\*\.info;.*action(type="omfile" file="/var/log/messages")[[:space:]]*$|#&\nif prifilt("*.info;mail.none;authpriv.none;cron.none") and $fromhost-ip == "127.0.0.1" then action(type="omfile" file="/var/log/messages")|' /etc/rsyslog.conf
 
-grep -n '/var/log/messages' /etc/rsyslog.conf
-sudo rsyslogd -N1
-sudo systemctl restart rsyslog
+grep -n 'var/log/messages' /etc/rsyslog.conf
 
-Check before restarting:
+Check the grep output before going further. You should see line 49 starting with # and the new if prifilt(...) rule on line 50.
 
-The grep line should show the six new .none entries after cron.none. If it doesn't, the line on that server differs from the RHEL default, so add the entries to it by hand.
-rsyslogd -N1 should report no errors before you restart.
-
-If the disk is already full, free the space first. Nothing will flow until there's room:
+3. Validate, restart and clear the file.
 
 bash
+sudo rsyslogd -N1 && sudo systemctl restart rsyslog
 sudo truncate -s 0 /var/log/messages
 
-To check it's worked, look at the file size twice, a few minutes apart. It should stop growing:
+Only continue if rsyslogd -N1 reports no errors. Because of the &&, rsyslog won't restart if it does.
+
+4. Confirm it's worked. Run this twice, a few minutes apart:
 
 bash
-ls -lh /var/log/messages; df -h /var
-
-Then confirm Syslog data is arriving in Sentinel again.
-
-To undo it:
-
-bash
-sudo cp -p /etc/rsyslog.conf.bak.$(date +%F) /etc/rsyslog.conf && sudo systemctl restart rsyslog
-
-That uses today's date, so run it on the same day or put in the backup file's date.
+ls -lh /var/log/messages; df -h /
