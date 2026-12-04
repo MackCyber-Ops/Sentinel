@@ -1,8 +1,7 @@
-source
-| where not(tostring(User.username) == "aksService"
-    and Verb == "update"
-    and tostring(ObjectRef.resource) == "leases"
-    and tostring(ObjectRef.namespace) == "kube-system")
+tostring(User.username) == "aksService"
+and Verb == "update"
+and tostring(ObjectRef.resource) == "leases"
+and tostring(ObjectRef.namespace) == "kube-system"
 
 Split expression. This defines what stays in Analytics:
 
