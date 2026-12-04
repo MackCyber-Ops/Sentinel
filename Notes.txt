@@ -1,16 +1,15 @@
-tostring(User.username) == "aksService"
-and Verb == "update"
-and tostring(ObjectRef.resource) == "leases"
-and tostring(ObjectRef.namespace) == "kube-system"
+ASimDnsActivityLogs
+| where TimeGenerated > ago(1h)
+| summarize GB = round(sum(_BilledSize)/1e9, 2), Events = count(),
+    ClientIPs = dcount(SrcIpAddr) by EventOriginalType
+| sort by GB desc
+GB shows how much each type is worth dropping.
+ClientIPs should be high for 257 and low (only the DNS servers) for 260/261. If 257 doesn't show real client IPs in this table, keep 256 [TBC].
 
-Split expression. This defines what stays in Analytics:
+2. Domains, once the event types are done
 
-not(
-    tostring(User.username) == "aksService"
-    and Verb in ("patch", "update")
-    and tostring(ObjectRef.resource) in ("deployments", "daemonsets",
-        "poddisruptionbudgets", "services", "configmaps")
-    and tostring(ObjectRef.namespace) in ("kube-system",
-        "gatekeeper-system", "tigera-operator", "app-routing-system")
-    and tostring(ObjectRef.name) != "coredns-custom"
-)
+ASimDnsActivityLogs
+| where TimeGenerated > ago(1h) and EventOriginalType in ("257", "258")
+| extend Zone = strcat_array(array_slice(split(DnsQuery, "."), -2, -1), ".")
+| summarize GB = round(sum(_BilledSize)/1e9, 2), Events = count() by Zone
+| top 25 by GB
