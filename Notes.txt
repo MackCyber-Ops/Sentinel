@@ -1,28 +1,36 @@
-1. Are the Check Point messages CEF, plain syslog, or a mix?
+These are the Step 2 commands from the runbook. Run them on the DC1 forwarder first.
 
-kql
-Syslog
-| where TimeGenerated > ago(1h)
-| where Facility == "local0"
-| extend Format = case(SyslogMessage contains "CEF:0", "CEF",
-                       SyslogMessage contains 'action:"', "Check Point syslog",
-                       "Other")
-| summarize Events = count(), Devices = dcount(Computer) by Format, ProcessName
+bash
+sudo cp -p /etc/rsyslog.conf /etc/rsyslog.conf.bak.$(date +%F)
 
-2. If they are CEF, check which facilities the CEF DCR collects
-Look at the facilityNames for the CEF stream in the dcr-logfwd-cef JSON. My guess is it collects local4 or user, where eNcore sent its CEF, and not local0. That would explain both things:
+EXCL='local0.none;local4.none;local5.none;local6.none;local7.none;user.none'
+grep -q 'local4.none' /etc/rsyslog.conf || \
+  sudo sed -i "s|^\*\.info;mail\.none;authpriv\.none;cron\.none|&;${EXCL}|" /etc/rsyslog.conf
 
-the 38 million dropped rows were FTD messages that aren't CEF, arriving on the facility the CEF DCR collects;
-Check Point's CEF on local0 never reaches CommonSecurityLog.
+grep -n '/var/log/messages' /etc/rsyslog.conf
+sudo rsyslogd -N1
+sudo systemctl restart rsyslog
 
-3. If Check Point is CEF, move it to CommonSecurityLog
-Microsoft's Check Point content is built for CommonSecurityLog, which also settles action A7.
+Check before restarting:
 
-Best option: give Check Point its own facility (an unused one, such as local1 [TBC]) and collect it only in the CEF DCR.
-Interim, if it has to stay on local0: add local0 to the CEF DCR. NetScaler isn't CEF, so it should be dropped from that stream. Check Point would then land in both tables, so drop the Syslog copy. This is Microsoft's documented fix for CEF/Syslog duplication, added as a condition on your Syslog filter:
-kql
-ProcessName contains "CEF" or SyslogMessage contains "CEF:0"
+The grep line should show the six new .none entries after cron.none. If it doesn't, the line on that server differs from the RHEL default, so add the entries to it by hand.
+rsyslogd -N1 should report no errors before you restart.
 
-Microsoft checks both fields because ProcessName doesn't always contain "CEF" from AMA 1.41 onwards.
+If the disk is already full, free the space first. Nothing will flow until there's room:
 
-Split rules: move the Check Point traffic block from the Syslog split to the CommonSecurityLog split. In CEF, the action field becomes DeviceAction, so the condition would be something like DeviceVendor =~ "Check Point" and DeviceAction in~ ("Accept","HTTPS Inspect","HTTPS Bypass") [TBC: check the values in real rows]. Update the CommonSecurityLog split before Check Point data starts arriving there.
+bash
+sudo truncate -s 0 /var/log/messages
+
+To check it's worked, look at the file size twice, a few minutes apart. It should stop growing:
+
+bash
+ls -lh /var/log/messages; df -h /var
+
+Then confirm Syslog data is arriving in Sentinel again.
+
+To undo it:
+
+bash
+sudo cp -p /etc/rsyslog.conf.bak.$(date +%F) /etc/rsyslog.conf && sudo systemctl restart rsyslog
+
+That uses today's date, so run it on the same day or put in the backup file's date.
