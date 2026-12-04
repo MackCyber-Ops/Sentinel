@@ -1,13 +1,21 @@
-CommonSecurityLog_SPLT_CL
+AKSAudit
 | where TimeGenerated > ago(1h)
-| summarize Events = count() by DeviceEventClassID
-| top 10 by Events
+| where tostring(User.username) == "aksService" and Verb in ("patch", "update")
+| summarize Rows = count(), MB = round(sum(_BilledSize)/1e6, 1)
+    by Verb, Resource = tostring(ObjectRef.resource),
+       Namespace = tostring(ObjectRef.namespace)
+| extend PctOfAKSService = round(100.0 * MB / toscalar(
+    AKSAudit
+    | where TimeGenerated > ago(1h)
+    | where tostring(User.username) == "aksService"
+    | summarize sum(_BilledSize)/1e6), 1)
+| sort by MB desc
 
-not(
-    (DeviceVendor =~ "Cisco" and DeviceProduct has "Firepower")
-    or DeviceVendor =~ "Zscaler"
-    or (DeviceVendor =~ "Cisco"
-        and DeviceEventClassID in ("302013","302014","302015","302016","302020","302021",
-                                   "305011","430002","430003","805001","805002",
-                                   "746014","746015","746016"))
-)
+If 98.4 is MB per hour, it works out to about 2.4 GB a day. Compare that with the cluster's total to see how much it really saves.
+
+Once you know the resources, you have two options:
+
+Split to the data lake. This is consistent with DD-01, and nothing is lost if an investigation ever needs it. The split expression defines what stays in Analytics:
+not(tostring(User.username) == "aksService"
+    and Verb in ("patch", "update")
+    and tostring(ObjectRef.resource) in ("<resource1>", "<resource2>"))
