@@ -1,15 +1,25 @@
-ASimDnsActivityLogs
-| where TimeGenerated > ago(1h)
-| summarize GB = round(sum(_BilledSize)/1e9, 2), Events = count(),
-    ClientIPs = dcount(SrcIpAddr) by EventOriginalType
-| sort by GB desc
-GB shows how much each type is worth dropping.
-ClientIPs should be high for 257 and low (only the DNS servers) for 260/261. If 257 doesn't show real client IPs in this table, keep 256 [TBC].
+1. Capture and look for Zscaler in the payload (port 514, plus 20514 in case it's ZPA):
 
-2. Domains, once the event types are done
+bash
+sudo timeout 120 tcpdump -i any -nn -l -A 'port 514 or port 20514' | grep -i -m5 -B3 zscaler
+If Zscaler is sending, the line above each match shows <source IP>.<port> > <forwarder IP>.514. The source IP is the NSS VM.
+If nothing shows within 2 minutes, Zscaler isn't reaching this forwarder. Check the other forwarder.
 
-ASimDnsActivityLogs
-| where TimeGenerated > ago(1h) and EventOriginalType in ("257", "258")
-| extend Zone = strcat_array(array_slice(split(DnsQuery, "."), -2, -1), ".")
-| summarize GB = round(sum(_BilledSize)/1e9, 2), Events = count() by Zone
-| top 25 by GB
+2. If NSS uses TCP, this lists everything with an open connection to 514:
+
+bash
+sudo ss -tn state established '( sport = :514 or sport = :20514 )'
+
+It shows every TCP sender, not just Zscaler, so use it to cross-check what step 1 found.
+
+3. If neither shows anything, ask the Zscaler engineer for:
+
+the NSS VM's IP
+the SIEM destination, port and protocol configured on the NSS feed
+
+Both are in the ZIA admin portal's NSS settings. If the feed points at an address that isn't the forwarder or its GSLB name, that's your answer.
+
+Once you have the IP, run the targeted capture:
+
+bash
+sudo tcpdump -i any -nn -A -c 5 host <NSS IP>
