@@ -1,0 +1,94 @@
+// =============================================================================
+// DEV - CB-T1087.002-MDI-LDAP-Recon-Multiple-Types
+// =============================================================================
+// Platform  : Microsoft Sentinel scheduled analytics rule
+// Source    : IdentityQueryEvents (Defender for Identity)
+// ATT&CK    : T1087.002, T1069.002, T1482, T1615, T1558.003, T1558.004
+// Logic     : One account runs LDAP queries covering >= MinReconTypes distinct
+//             recon categories (roastable accounts, delegation, privileged
+//             groups, trusts, GPOs, schema, LAPS) within the lookback window.
+// Schedule  : Run every 1h, lookback 1h, alert when results > 0, one alert per row.
+// Severity  : Medium (Informational + auto-close while tuning).
+// Entities  : Account  FullName = Account, Sid = AccountSid
+//             Host     FullName = HostName
+//             IP       Address  = IPAddress
+// Details   : ReconTypes, ReconTypeCount, QueryCount, SampleQueries
+// Title     : LDAP recon - {{ReconTypeCount}} categories by {{Account}}
+// Exclusions: DetectionExclusions watchlist, Rule = "T1087.002"
+//             (Value can be samAccountName, UPN or SID).
+// Assumption: MDI may record bitwise filters as "&<value>" or with the
+//             ":1.2.840.113556.1.4.803:=" matching rule, and presence filters
+//             as "=*" or "=". The regexes accept both - confirm on live rows.
+// Defender XDR custom detection: replace TimeGenerated with Timestamp, remove
+//             the watchlist lines and add arg_max(Timestamp, ReportId) to the
+//             summarize.
+// Revised   : 2026-12-09
+// =============================================================================
+let Lookback      = 1h;
+let MinReconTypes = 2;   // distinct categories per account before alerting
+// Bitwise userAccountControl tests: "&" / "|" (MDI rendering) or matching-rule OIDs 803 (AND) / 804 (OR)
+let RxAsrep         = @"useraccountcontrol(&|\||:1\.2\.840\.113556\.1\.4\.80[34]:=)4194304";
+let RxUnconstrained = @"useraccountcontrol(&|\||:1\.2\.840\.113556\.1\.4\.80[34]:=)524288";
+let RxProtocolTrans = @"useraccountcontrol(&|\||:1\.2\.840\.113556\.1\.4\.80[34]:=)16777216";
+// Presence filters, with or without "*"
+let RxSpn           = @"serviceprincipalname=\*?\)";
+let RxConstrained   = @"msds-allowedtodelegateto=\*?\)";
+let RxRbcd          = @"msds-allowedtoactonbehalfofotheridentity=\*?\)";
+// Query scoped to computers only: "(objectcategory=computer)" but not "(!(objectcategory=computer))"
+let RxComputerOnly  = @"(^|[^!])\((objectcategory|objectclass)=computer\)";
+// "Domain Admins" after whitespace removal; also matches memberof=cn=domainadmins,...
+let RxDomainAdmins  = @"(cn|samaccountname|name)=domainadmins";
+let Exclusions = _GetWatchlist('DetectionExclusions')
+    | where Rule == "T1087.002"
+    | project Value = tolower(tostring(Value));
+IdentityQueryEvents
+| where TimeGenerated > ago(Lookback)
+| where ActionType == "LDAP query" or Protocol =~ "Ldap"
+// Exclusions: match the watchlist on samAccountName, UPN or SID
+| where tolower(AccountName) !in (Exclusions)
+    and tolower(AccountUpn) !in (Exclusions)
+    and tolower(AccountSid) !in (Exclusions)
+// Normalise: lower-case and strip whitespace ("Domain Admins" -> "domainadmins")
+| extend Q = replace_regex(tolower(Query), @"\s+", "")
+// Categorise each query; empty strings are removed by set_difference
+| extend ReconTypes = set_difference(pack_array(
+    iff(Q matches regex RxSpn and not(Q matches regex RxComputerOnly), "Kerberoastable", ""),
+    iff(Q matches regex RxAsrep,                                          "ASREPRoastable", ""),
+    iff(Q matches regex RxUnconstrained,                                  "UnconstrainedDelegation", ""),
+    iff(Q matches regex RxConstrained or Q matches regex RxProtocolTrans,  "ConstrainedDelegation", ""),
+    iff(Q matches regex RxRbcd,                                           "RBCD", ""),
+    iff(Q contains "admincount=1",                                        "PrivilegedAccounts", ""),
+    iff(Q contains "objectclass=trusteddomain",                           "DomainTrusts", ""),
+    iff(Q matches regex RxDomainAdmins,                                   "DomainAdminsGroup", ""),
+    iff(Q contains "objectclass=grouppolicycontainer",                    "GPOEnum", ""),
+    iff(Q contains "objectclass=dmd",                                     "SchemaEnum", ""),
+    iff(Q contains "ms-mcs-admpwd" or Q contains "mslaps-",               "LAPS", "")
+    ), dynamic([""]))
+| where array_length(ReconTypes) > 0
+// One grouping key per account so UPN-only and name-only rows are not split.
+// Rows with no account are grouped per source device/IP, not into one shared bucket.
+| extend AccountKey = tolower(coalesce(AccountName, tostring(split(AccountUpn, "@")[0])))
+| extend AccountKey = iff(isempty(AccountKey), strcat("unknown@", tolower(coalesce(DeviceName, IPAddress))), AccountKey)
+| mv-expand ReconType = ReconTypes to typeof(string)
+| summarize
+    ReconTypes    = make_set(ReconType),
+    QueryCount    = dcount(ReportId),
+    AccountName   = take_anyif(AccountName, isnotempty(AccountName)),
+    AccountUpn    = take_anyif(AccountUpn, isnotempty(AccountUpn)),
+    AccountDomain = take_anyif(AccountDomain, isnotempty(AccountDomain)),
+    AccountSid    = take_anyif(AccountSid, isnotempty(AccountSid)),
+    Devices       = make_set_if(DeviceName, isnotempty(DeviceName), 10),
+    IPAddresses   = make_set_if(IPAddress, isnotempty(IPAddress), 10),
+    SampleQueries = make_set(Query, 10),
+    FirstSeen     = min(TimeGenerated),
+    LastSeen      = max(TimeGenerated)
+    by AccountKey
+// Threshold on distinct categories
+| extend ReconTypeCount = array_length(ReconTypes)
+| where ReconTypeCount >= MinReconTypes
+// Entity columns
+| extend Account   = coalesce(AccountUpn, AccountName, AccountKey),
+         HostName  = tostring(Devices[0]),
+         IPAddress = tostring(IPAddresses[0])
+| project FirstSeen, LastSeen, Account, AccountName, AccountUpn, AccountDomain, AccountSid,
+          HostName, IPAddress, ReconTypeCount, ReconTypes, QueryCount, Devices, IPAddresses, SampleQueries
