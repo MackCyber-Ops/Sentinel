@@ -1,17 +1,29 @@
-// 1. What is DC1 sending into Syslog since the restart?
-Syslog
-| where TimeGenerated > datetime(2026-12-10 20:40)
-| summarize Rows = count() by CollectorHostName, Facility, ProcessName
-| top 20 by Rows
+sudo grep -c -i zscaler /var/log/vcenter/vcenter.log
+sudo grep -i zscaler /var/log/vcenter/vcenter.log | tail -2 | cut -c1-300
+sudo grep -c -i -E 'vmkernel|hostd|vpxa' /var/log/vcenter/vcenter.log
 
-// 2. Are lake-bound Check Point or NetScaler events landing in Analytics?
-Syslog
-| where TimeGenerated > datetime(2026-12-10 20:40)
-| where (Facility == "local0" and SyslogMessage has_any ('action:"Accept"', 'action:"HTTPS Inspect"', 'action:"HTTPS Bypass"'))
-     or SyslogMessage has "SSLLOG SSL_HANDSHAKE_"
-| count
+getent ahosts <aria hostname>
+sudo cp -p /etc/rsyslog.d/05-vcenter.conf /root/05-vcenter.conf.bak.$(date +%F)
 
-// 3. Data lake exploration: when did the Syslog split last write anything?
-Syslog_SPLT_CL
-| where TimeGenerated > ago(7d)
-| summarize Rows = count(), Last = max(TimeGenerated)
+sudo sed -i 's|^if \$rawmsg contains "vpxd" or \$rawmsg contains "vcenter-server" then {|if $fromhost-ip == "ARIA_IP" and ($rawmsg contains "vpxd" or $rawmsg contains "vcenter-server") then {|' /etc/rsyslog.d/05-vcenter.conf
+cat /etc/rsyslog.d/05-vcenter.conf
+sudo rsyslogd -N1 && sudo systemctl restart rsyslog
+
+If Aria has more than one node, use ($fromhost-ip == "IP1" or $fromhost-ip == "IP2")
+
+sudo tee /etc/logrotate.d/vcenter >/dev/null <<'EOF'
+/var/log/vcenter/vcenter.log
+{
+    daily
+    maxsize 100M
+    rotate 7
+    compress
+    delaycompress
+    missingok
+    notifempty
+    postrotate
+        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}
+EOF
+sudo logrotate -d /etc/logrotate.conf 2>&1 | grep -A8 vcenter    # dry run
