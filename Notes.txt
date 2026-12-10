@@ -1,14 +1,17 @@
-findmnt -T /var/opt/microsoft/azuremonitoragent/events
-
-sudo ls -la /var/lib/rsyslog/
-sudo journalctl -u rsyslog --since "2026-12-10 20:10" --no-pager | grep -iE 'suspend|discard|queue|omfwd' | tail -20
-
+// 1. What is DC1 sending into Syslog since the restart?
 Syslog
 | where TimeGenerated > datetime(2026-12-10 20:40)
-| where SyslogMessage has_any ("-302013:", "-302014:", "-302015:", "-302016:")
+| summarize Rows = count() by CollectorHostName, Facility, ProcessName
+| top 20 by Rows
+
+// 2. Are lake-bound Check Point or NetScaler events landing in Analytics?
+Syslog
+| where TimeGenerated > datetime(2026-12-10 20:40)
+| where (Facility == "local0" and SyslogMessage has_any ('action:"Accept"', 'action:"HTTPS Inspect"', 'action:"HTTPS Bypass"'))
+     or SyslogMessage has "SSLLOG SSL_HANDSHAKE_"
 | count
 
-CommonSecurityLog
-| where TimeGenerated > datetime(2026-12-10 20:40)
-| where DeviceVendor =~ "Cisco" and DeviceEventClassID in ("302013", "302014", "746014", "746015")
-| count
+// 3. Data lake exploration: when did the Syslog split last write anything?
+Syslog_SPLT_CL
+| where TimeGenerated > ago(7d)
+| summarize Rows = count(), Last = max(TimeGenerated)
