@@ -1,32 +1,14 @@
-1. Capture and look for Zscaler in the payload (port 514, plus 20514 in case it's ZPA):
+findmnt -T /var/opt/microsoft/azuremonitoragent/events
 
-bash
-sudo timeout 120 tcpdump -i any -nn -l -A 'port 514 or port 20514' | grep -i -m5 -B3 zscaler
-If Zscaler is sending, the line above each match shows <source IP>.<port> > <forwarder IP>.514. The source IP is the NSS VM.
-If nothing shows within 2 minutes, Zscaler isn't reaching this forwarder. Check the other forwarder.
+sudo ls -la /var/lib/rsyslog/
+sudo journalctl -u rsyslog --since "2026-12-10 20:10" --no-pager | grep -iE 'suspend|discard|queue|omfwd' | tail -20
 
-2. If NSS uses TCP, this lists everything with an open connection to 514:
+Syslog
+| where TimeGenerated > datetime(2026-12-10 20:40)
+| where SyslogMessage has_any ("-302013:", "-302014:", "-302015:", "-302016:")
+| count
 
-bash
-sudo ss -tn state established '( sport = :514 or sport = :20514 )'
-
-It shows every TCP sender, not just Zscaler, so use it to cross-check what step 1 found.
-
-3. If neither shows anything, ask the Zscaler engineer for:
-
-the NSS VM's IP
-the SIEM destination, port and protocol configured on the NSS feed
-
-Both are in the ZIA admin portal's NSS settings. If the feed points at an address that isn't the forwarder or its GSLB name, that's your answer.
-
-Once you have the IP, run the targeted capture:
-
-bash
-sudo tcpdump -i any -nn -A -c 5 host <NSS IP>
-
-AMA=/var/opt/microsoft/azuremonitoragent
-sudo mkdir -p /etc/systemd/system/azuremonitoragent.service.d
-printf '[Unit]\nRequiresMountsFor=%s\n' $AMA | sudo tee /etc/systemd/system/azuremonitoragent.service.d/cache-mount.conf
-sudo systemctl daemon-reload
-sudo systemctl start 'azuremonitor*'
-systemctl list-units 'azuremonitor*'      # all four should be active and running
+CommonSecurityLog
+| where TimeGenerated > datetime(2026-12-10 20:40)
+| where DeviceVendor =~ "Cisco" and DeviceEventClassID in ("302013", "302014", "746014", "746015")
+| count
