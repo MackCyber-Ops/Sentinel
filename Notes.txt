@@ -23,3 +23,10 @@ Once you have the IP, run the targeted capture:
 
 bash
 sudo tcpdump -i any -nn -A -c 5 host <NSS IP>
+
+AMA=/var/opt/microsoft/azuremonitoragent
+sudo mkdir -p /etc/systemd/system/azuremonitoragent.service.d
+printf '[Unit]\nRequiresMountsFor=%s\n' $AMA | sudo tee /etc/systemd/system/azuremonitoragent.service.d/cache-mount.conf
+sudo systemctl daemon-reload
+sudo systemctl start 'azuremonitor*'
+systemctl list-units 'azuremonitor*'      # all four should be active and running
