@@ -30,3 +30,5 @@ Syslog
 | where TimeGenerated > ago(1d)
 | where ProcessName startswith "CISE" or SyslogMessage has "CISE_"
 | summarize count() by HostName, ProcessName
+
+Run tar czf rsyslog-config-$(hostname -s).tgz /etc/rsyslog.conf /etc/rsyslog.d/ /etc/logrotate.d/ on each forwarder for your documentation.
