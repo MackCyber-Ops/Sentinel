@@ -1,11 +1,3 @@
-sudo cp -p /etc/rsyslog.d/05-vcenter.conf /root/05-vcenter.conf.ipfilter.$(date +%F-%H%M)
+sudo timeout 120 tcpdump -i any -nn -l -A port 514 and not host <Zscaler IP> | grep -oiE '>1 [^ ]+ [^ ]*exan[^ ]* [^ ]+' | awk '{print $4}' | sort | uniq -c | sort -rn
 
-sudo sed -i 's#^if .*then {$#if ($rawmsg contains "vpxd" or $rawmsg contains "vcenter-server") and not ($rawmsg contains "|Zscaler|") then {#' /etc/rsyslog.d/05-vcenter.conf
-
-cat /etc/rsyslog.d/05-vcenter.conf
-sudo rsyslogd -N1 && sudo systemctl restart rsyslog
-
-sudo tail -3 /var/log/vcenter/vcenter.log                 # new lines after the restart
-sudo grep -c -i zscaler /var/log/vcenter/vcenter.log      # should stay at 264
-
-sudo timeout 300 tcpdump -i any -nn -A port 514 | grep -B1 -m5 -i vpxd
+if ($hostname startswith "<ESXi prefix>" or $hostname startswith "<vCenter prefix>") and ($rawmsg contains "vpxd" or $rawmsg contains "vcenter-server") then {
