@@ -1,3 +1,32 @@
-sudo timeout 120 tcpdump -i any -nn -l -A port 514 and not host <Zscaler IP> | grep -oiE '>1 [^ ]+ [^ ]*exan[^ ]* [^ ]+' | awk '{print $4}' | sort | uniq -c | sort -rn
+sudo cp /etc/rsyslog.d/05-vcenter.conf /root/05-vcenter.conf.bak-$(date +%F)
 
 if ($hostname startswith "<ESXi prefix>" or $hostname startswith "<vCenter prefix>") and ($rawmsg contains "vpxd" or $rawmsg contains "vcenter-server") then {
+    action(type="omfile" file="/var/log/vcenter/vcenter.log" template="vcenter")
+    stop
+}
+
+sudo rsyslogd -N1 && sudo systemctl restart rsyslog
+
+/var/log/vcenter/vcenter.log {
+    daily
+    rotate 3
+    missingok
+    notifempty
+    compress
+    delaycompress
+    postrotate
+        /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+    endscript
+}
+
+test it - sudo logrotate -d /etc/logrotate.d/vcenter
+
+ls /etc/rsyslog.d/ on both forwarders and compare.
+
+sudo mkdir -p /var/log/vcenter && sudo restorecon -Rv /var/log/vcenter
+sudo rsyslogd -N1 && sudo systemctl restart rsyslog
+
+Syslog
+| where TimeGenerated > ago(1d)
+| where ProcessName startswith "CISE" or SyslogMessage has "CISE_"
+| summarize count() by HostName, ProcessName
